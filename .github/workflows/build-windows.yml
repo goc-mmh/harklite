@@ -36,6 +36,22 @@ jobs:
           Copy-Item -Recurse -Force .next/static "$dst/.next/static"
           if (Test-Path public) { Copy-Item -Recurse -Force public "$dst/public" }
 
+      - name: Bundle Node.js runtime
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force desktop/resources/node | Out-Null
+          Copy-Item (Get-Command node).Source desktop/resources/node/node.exe
+
+      - name: Check web server starts
+        shell: pwsh
+        working-directory: desktop/resources/web
+        run: |
+          $env:PORT="31799"; $env:HOSTNAME="127.0.0.1"; $env:HARKLITE_DATA_DIR="$env:RUNNER_TEMP\hd"
+          $p = Start-Process -PassThru -NoNewWindow ../node/node.exe server.js
+          $ok=$false; for($i=0;$i -lt 30;$i++){ Start-Sleep 1; try { Invoke-WebRequest http://127.0.0.1:31799/api/health -UseBasicParsing | Out-Null; $ok=$true; break } catch {} }
+          Stop-Process -Id $p.Id -Force
+          if(-not $ok){ throw "web server did not start" }
+
       - name: Build engine (PyInstaller)
         working-directory: engine
         run: |
@@ -45,6 +61,16 @@ jobs:
             --collect-all faster_whisper --collect-all ctranslate2 --collect-all tokenizers `
             --collect-all av --collect-submodules uvicorn --hidden-import app `
             --distpath ../desktop/resources/engine run_engine.py
+
+      - name: Check engine starts
+        shell: pwsh
+        working-directory: desktop/resources/engine/harklite-engine
+        run: |
+          $env:HARKLITE_ENGINE_PORT="31798"
+          $p = Start-Process -PassThru -NoNewWindow -RedirectStandardError "$env:RUNNER_TEMP\eng.err" ./harklite-engine.exe
+          $ok=$false; for($i=0;$i -lt 60;$i++){ Start-Sleep 1; try { Invoke-WebRequest http://127.0.0.1:31798/health -UseBasicParsing | Out-Null; $ok=$true; break } catch {} }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          if(-not $ok){ Get-Content "$env:RUNNER_TEMP\eng.err"; throw "engine did not start" }
 
       - name: Download ffmpeg
         shell: pwsh

@@ -1,7 +1,7 @@
 {
   "name": "harklite-desktop",
   "productName": "HarkLite",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "HarkLite - local meeting notes",
   "author": "HarkLite",
   "main": "main.js",
@@ -15,14 +15,37 @@
   "build": {
     "appId": "local.harklite.desktop",
     "productName": "HarkLite",
-    "directories": { "output": "dist" },
-    "files": ["main.js", "loading.html", "icon.ico", "package.json"],
-    "extraResources": [
-      { "from": "resources/web", "to": "web" },
-      { "from": "resources/engine", "to": "engine" },
-      { "from": "resources/ffmpeg", "to": "ffmpeg" }
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "loading.html",
+      "icon.ico",
+      "package.json"
     ],
-    "win": { "target": "nsis", "icon": "icon.ico" },
+    "extraResources": [
+      {
+        "from": "resources/web",
+        "to": "web"
+      },
+      {
+        "from": "resources/engine",
+        "to": "engine"
+      },
+      {
+        "from": "resources/ffmpeg",
+        "to": "ffmpeg"
+      },
+      {
+        "from": "resources/node",
+        "to": "node"
+      }
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "icon.ico"
+    },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,

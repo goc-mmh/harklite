@@ -36,7 +36,9 @@ function startChildren() {
   }));
 
   const webOut = log("web.log");
-  children.push(spawn(process.execPath, [res("web", "server.js")], {
+  // Asli Node.js (node:sqlite ke saath) bundle hai; na mile to Electron ka Node.
+  const nodeExe = fs.existsSync(res("node", "node.exe")) ? res("node", "node.exe") : process.execPath;
+  children.push(spawn(nodeExe, [res("web", "server.js")], {
     cwd: res("web"),
     env: { ...env, ELECTRON_RUN_AS_NODE: "1", PORT: String(WEB_PORT), HOSTNAME: "127.0.0.1",
       NODE_ENV: "production", HARKLITE_DATA_DIR: dataDir, HARKLITE_ENGINE_URL: `http://127.0.0.1:${ENGINE_PORT}` },
