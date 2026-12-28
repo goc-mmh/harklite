@@ -31,9 +31,10 @@ jobs:
         run: |
           $dst = "desktop/resources/web"
           New-Item -ItemType Directory -Force $dst | Out-Null
-          Copy-Item -Recurse -Force .next/standalone/* $dst
-          New-Item -ItemType Directory -Force "$dst/.next" | Out-Null
-          Copy-Item -Recurse -Force .next/static "$dst/.next/static"
+          Copy-Item -Recurse -Force next-build/standalone/* $dst
+          New-Item -ItemType Directory -Force "$dst/next-build" | Out-Null
+          Copy-Item -Recurse -Force next-build/static "$dst/next-build/static"
+          Get-ChildItem $dst -Force | Select-Object Name
           if (Test-Path public) { Copy-Item -Recurse -Force public "$dst/public" }
 
       - name: Bundle Node.js runtime
@@ -87,6 +88,18 @@ jobs:
         run: |
           npm install
           npm run dist
+
+      - name: Check packaged app starts
+        shell: pwsh
+        working-directory: desktop/dist/win-unpacked
+        run: |
+          Get-ChildItem resources -Force | Select-Object Name
+          Get-ChildItem resources/web -Force | Select-Object Name
+          $p = Start-Process -PassThru ./HarkLite.exe
+          $ok=$false; for($i=0;$i -lt 90;$i++){ Start-Sleep 1; try { Invoke-WebRequest http://127.0.0.1:31780/api/health -UseBasicParsing | Out-Null; $ok=$true; break } catch {} }
+          Get-ChildItem "$env:APPDATA\HarkLite\logs" -ErrorAction SilentlyContinue | ForEach-Object { "== $($_.Name)"; Get-Content $_.FullName -Tail 40 }
+          Get-Process HarkLite,node,harklite-engine -ErrorAction SilentlyContinue | Stop-Process -Force
+          if(-not $ok){ throw "packaged app did not start" }
 
       - uses: actions/upload-artifact@v4
         with:

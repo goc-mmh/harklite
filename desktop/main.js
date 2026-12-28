@@ -22,6 +22,14 @@ function log(name) {
   return fs.openSync(path.join(dir, name), "a");
 }
 
+function watch(name, child) {
+  const fd = log("startup.log");
+  fs.writeSync(fd, `[${new Date().toISOString()}] start ${name} pid=${child.pid}\n`);
+  child.on("error", (e) => fs.writeSync(fd, `[${new Date().toISOString()}] ${name} error: ${e.message}\n`));
+  child.on("exit", (c) => fs.writeSync(fd, `[${new Date().toISOString()}] ${name} exit code=${c}\n`));
+  return child;
+}
+
 function startChildren() {
   const dataDir = path.join(app.getPath("userData"), "data");
   fs.mkdirSync(dataDir, { recursive: true });
@@ -29,21 +37,21 @@ function startChildren() {
   const env = { ...process.env, PATH: ffmpegDir + path.delimiter + (process.env.PATH || "") };
 
   const engineOut = log("engine.log");
-  children.push(spawn(res("engine", "harklite-engine", "harklite-engine.exe"), [], {
+  children.push(watch("engine", spawn(res("engine", "harklite-engine", "harklite-engine.exe"), [], {
     cwd: res("engine", "harklite-engine"),
     env: { ...env, HARKLITE_ENGINE_PORT: String(ENGINE_PORT), HARKLITE_ALLOWED_ORIGINS: `http://127.0.0.1:${WEB_PORT},http://localhost:${WEB_PORT}` },
     stdio: ["ignore", engineOut, engineOut], windowsHide: true,
-  }));
+  })));
 
   const webOut = log("web.log");
   // Asli Node.js (node:sqlite ke saath) bundle hai; na mile to Electron ka Node.
   const nodeExe = fs.existsSync(res("node", "node.exe")) ? res("node", "node.exe") : process.execPath;
-  children.push(spawn(nodeExe, [res("web", "server.js")], {
+  children.push(watch("web", spawn(nodeExe, [res("web", "server.js")], {
     cwd: res("web"),
     env: { ...env, ELECTRON_RUN_AS_NODE: "1", PORT: String(WEB_PORT), HOSTNAME: "127.0.0.1",
       NODE_ENV: "production", HARKLITE_DATA_DIR: dataDir, HARKLITE_ENGINE_URL: `http://127.0.0.1:${ENGINE_PORT}` },
     stdio: ["ignore", webOut, webOut], windowsHide: true,
-  }));
+  })));
 }
 
 function waitFor(url, ms) {
@@ -75,7 +83,9 @@ app.whenReady().then(async () => {
   startChildren();
   const ok = await waitFor(`http://127.0.0.1:${WEB_PORT}/api/health`, 90000);
   if (!ok) {
-    dialog.showErrorBox("HarkLite", "App start nahi ho saka. Logs: " + path.join(app.getPath("userData"), "logs"));
+    const dir = path.join(app.getPath("userData"), "logs");
+    const tail = (f) => { try { return fs.readFileSync(path.join(dir, f), "utf8").split(/\r?\n/).slice(-8).join("\n"); } catch { return "(no log)"; } };
+    dialog.showErrorBox("HarkLite", "App start nahi ho saka.\nLogs: " + dir + "\n\n--- web.log ---\n" + tail("web.log") + "\n\n--- engine.log ---\n" + tail("engine.log"));
   }
   win.loadURL(`http://127.0.0.1:${WEB_PORT}/`);
   win.on("closed", () => { win = null; });

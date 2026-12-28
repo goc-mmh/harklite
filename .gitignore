@@ -53,3 +53,4 @@ engine/dist/
 engine/*.spec
 engine/.venv/
 logs/
+/next-build/

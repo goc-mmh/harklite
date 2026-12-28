@@ -1,7 +1,7 @@
 {
   "name": "harklite-desktop",
   "productName": "HarkLite",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "HarkLite - local meeting notes",
   "author": "HarkLite",
   "main": "main.js",
