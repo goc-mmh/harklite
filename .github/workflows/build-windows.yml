@@ -53,6 +53,14 @@ jobs:
           Stop-Process -Id $p.Id -Force
           if(-not $ok){ throw "web server did not start" }
 
+      - name: Zip web files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force desktop/resources/webpkg | Out-Null
+          tar -a -cf desktop/resources/webpkg/web.zip -C desktop/resources/web .
+          Remove-Item -Recurse -Force desktop/resources/web
+          Get-Item desktop/resources/webpkg/web.zip | Select-Object Length
+
       - name: Build engine (PyInstaller)
         working-directory: engine
         run: |
@@ -97,7 +105,7 @@ jobs:
           Start-Process -Wait -FilePath $setup.FullName -ArgumentList "/S"
           $app = Join-Path $env:LOCALAPPDATA "Programs\HarkLite\HarkLite.exe"
           if(-not (Test-Path $app)){ Get-ChildItem (Join-Path $env:LOCALAPPDATA "Programs") -Recurse -Depth 1 | Select-Object FullName; throw "installed app not found" }
-          Get-ChildItem (Join-Path $env:LOCALAPPDATA "Programs\HarkLite\resources\web") -Force | Select-Object Name
+          Get-ChildItem (Join-Path $env:LOCALAPPDATA "Programs\HarkLite\resources\webpkg") -Force | Select-Object Name,Length
           $p = Start-Process -PassThru $app
           $ok=$false; for($i=0;$i -lt 90;$i++){ Start-Sleep 1; try { Invoke-WebRequest http://127.0.0.1:31780/api/health -UseBasicParsing | Out-Null; $ok=$true; break } catch {} }
           Get-ChildItem "$env:APPDATA\HarkLite\logs" -ErrorAction SilentlyContinue | ForEach-Object { "== $($_.Name)"; Get-Content $_.FullName -Tail 40 }

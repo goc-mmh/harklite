@@ -1,7 +1,7 @@
 {
   "name": "harklite-desktop",
   "productName": "HarkLite",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "HarkLite - local meeting notes",
   "author": "HarkLite",
   "main": "main.js",
@@ -26,8 +26,8 @@
     ],
     "extraResources": [
       {
-        "from": "resources/web",
-        "to": "web"
+        "from": "resources/webpkg",
+        "to": "webpkg"
       },
       {
         "from": "resources/engine",

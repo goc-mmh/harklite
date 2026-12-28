@@ -38,6 +38,26 @@ function killLeftovers() {
   }
 }
 
+// Installer node_modules folder chhod deta tha, isliye web app zip mein aata hai
+// aur pehli baar chalne par %APPDATA%\\HarkLite\\web-<version> mein khulta hai.
+function prepareWeb() {
+  const zip = res("webpkg", "web.zip");
+  if (!fs.existsSync(zip)) return res("web");
+  const dir = path.join(app.getPath("userData"), "web-" + app.getVersion());
+  const mark = path.join(dir, ".ok");
+  if (!fs.existsSync(mark)) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(dir, { recursive: true });
+    const tarExe = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
+    require("child_process").execFileSync(fs.existsSync(tarExe) ? tarExe : "tar", ["-xf", zip, "-C", dir], { stdio: "ignore", windowsHide: true });
+    fs.writeFileSync(mark, new Date().toISOString());
+    for (const d of fs.readdirSync(app.getPath("userData"))) {
+      if (d.startsWith("web-") && d !== path.basename(dir)) fs.rmSync(path.join(app.getPath("userData"), d), { recursive: true, force: true });
+    }
+  }
+  return dir;
+}
+
 function startChildren() {
   killLeftovers();
   const dataDir = path.join(app.getPath("userData"), "data");
@@ -52,11 +72,12 @@ function startChildren() {
     stdio: ["ignore", engineOut, engineOut], windowsHide: true,
   })));
 
+  const webDir = prepareWeb();
   const webOut = log("web.log");
   // Asli Node.js (node:sqlite ke saath) bundle hai; na mile to Electron ka Node.
   const nodeExe = fs.existsSync(res("node", "harklite-node.exe")) ? res("node", "harklite-node.exe") : process.execPath;
-  children.push(watch("web", spawn(nodeExe, [res("web", "server.js")], {
-    cwd: res("web"),
+  children.push(watch("web", spawn(nodeExe, [path.join(webDir, "server.js")], {
+    cwd: webDir,
     env: { ...env, ELECTRON_RUN_AS_NODE: "1", PORT: String(WEB_PORT), HOSTNAME: "127.0.0.1",
       NODE_ENV: "production", HARKLITE_DATA_DIR: dataDir, HARKLITE_ENGINE_URL: `http://127.0.0.1:${ENGINE_PORT}` },
     stdio: ["ignore", webOut, webOut], windowsHide: true,
