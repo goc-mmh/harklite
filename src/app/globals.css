@@ -1,0 +1,136 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Code", Menlo, Consolas, monospace;
+
+  --color-ink-950: #070910;
+  --color-ink-900: #0c0f18;
+  --color-ink-850: #11141f;
+  --color-ink-800: #161a27;
+  --color-ink-700: #1f2434;
+  --color-ink-600: #2c3346;
+  --color-mist-400: #8b93a7;
+  --color-mist-300: #aab1c2;
+  --color-mist-200: #d2d7e3;
+  --color-mist-100: #eef1f7;
+  --color-violet-400: #9b8cff;
+  --color-violet-500: #7c6cf2;
+  --color-violet-600: #6353d9;
+  --color-teal-400: #4fd1c5;
+  --color-amber-400: #f5b545;
+  --color-rose-400: #f2718a;
+}
+
+html {
+  color-scheme: dark;
+}
+
+body {
+  background:
+    radial-gradient(1100px 600px at 12% -10%, rgba(124, 108, 242, 0.16), transparent 60%),
+    radial-gradient(900px 520px at 100% 0%, rgba(79, 209, 197, 0.09), transparent 55%),
+    var(--color-ink-950);
+  color: var(--color-mist-100);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: rgba(124, 108, 242, 0.4);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-ink-600) transparent;
+}
+
+@layer components {
+  .card {
+    @apply rounded-2xl border border-white/8 bg-white/[0.035] shadow-[0_1px_0_0_rgba(255,255,255,0.04)_inset,0_18px_40px_-24px_rgba(0,0,0,0.9)] backdrop-blur-sm;
+  }
+
+  .btn {
+    @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium transition
+      disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-400;
+  }
+
+  .btn-primary {
+    @apply bg-violet-500 text-white hover:bg-violet-600 active:translate-y-px shadow-[0_10px_30px_-12px_rgba(124,108,242,0.9)];
+  }
+
+  .btn-ghost {
+    @apply border border-white/10 bg-white/[0.04] text-mist-200 hover:bg-white/[0.08] hover:text-white;
+  }
+
+  .btn-danger {
+    @apply border border-rose-400/30 bg-rose-400/10 text-rose-400 hover:bg-rose-400/20;
+  }
+
+  .input {
+    @apply w-full rounded-xl border border-white/10 bg-ink-900/80 px-3.5 py-2.5 text-sm text-mist-100 placeholder:text-mist-400/70
+      outline-none transition focus:border-violet-400/70 focus:ring-2 focus:ring-violet-500/25;
+  }
+
+  .label {
+    @apply mb-1.5 block text-xs font-semibold uppercase tracking-[0.12em] text-mist-400;
+  }
+
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-1 text-xs text-mist-300;
+  }
+}
+
+@keyframes hl-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.hl-rise {
+  animation: hl-rise 0.35s ease-out both;
+}
+
+@keyframes hl-pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(242, 113, 138, 0.55);
+  }
+  70% {
+    box-shadow: 0 0 0 16px rgba(242, 113, 138, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(242, 113, 138, 0);
+  }
+}
+
+.hl-rec {
+  animation: hl-pulse-ring 1.6s ease-out infinite;
+}
+
+@keyframes hl-bar {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.hl-bar {
+  transform-origin: bottom;
+  animation: hl-bar 1s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hl-rise,
+  .hl-rec,
+  .hl-bar {
+    animation: none;
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "name": "harklite-desktop",
+  "productName": "HarkLite",
+  "version": "0.1.0",
+  "description": "HarkLite - local meeting notes",
+  "author": "HarkLite",
+  "main": "main.js",
+  "scripts": {
+    "dist": "electron-builder --win nsis --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "^38.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "local.harklite.desktop",
+    "productName": "HarkLite",
+    "directories": { "output": "dist" },
+    "files": ["main.js", "loading.html", "icon.ico", "package.json"],
+    "extraResources": [
+      { "from": "resources/web", "to": "web" },
+      { "from": "resources/engine", "to": "engine" },
+      { "from": "resources/ffmpeg", "to": "ffmpeg" }
+    ],
+    "win": { "target": "nsis", "icon": "icon.ico" },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "HarkLite"
+    }
+  }
+}

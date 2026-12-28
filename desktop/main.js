@@ -1,0 +1,83 @@
+// HarkLite desktop shell: Whisper engine (engine.exe) + Next.js server ko
+// background mein chalata hai aur app ko apni window mein dikhata hai.
+const { app, BrowserWindow, dialog, shell } = require("electron");
+const { spawn } = require("child_process");
+const path = require("path");
+const fs = require("fs");
+const http = require("http");
+
+const WEB_PORT = 31780;
+const ENGINE_PORT = 31781;
+const children = [];
+let win;
+
+if (!app.requestSingleInstanceLock()) app.quit();
+app.on("second-instance", () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+
+const res = (...p) => path.join(process.resourcesPath, ...p);
+
+function log(name) {
+  const dir = path.join(app.getPath("userData"), "logs");
+  fs.mkdirSync(dir, { recursive: true });
+  return fs.openSync(path.join(dir, name), "a");
+}
+
+function startChildren() {
+  const dataDir = path.join(app.getPath("userData"), "data");
+  fs.mkdirSync(dataDir, { recursive: true });
+  const ffmpegDir = res("ffmpeg");
+  const env = { ...process.env, PATH: ffmpegDir + path.delimiter + (process.env.PATH || "") };
+
+  const engineOut = log("engine.log");
+  children.push(spawn(res("engine", "harklite-engine", "harklite-engine.exe"), [], {
+    cwd: res("engine", "harklite-engine"),
+    env: { ...env, HARKLITE_ENGINE_PORT: String(ENGINE_PORT), HARKLITE_ALLOWED_ORIGINS: `http://127.0.0.1:${WEB_PORT},http://localhost:${WEB_PORT}` },
+    stdio: ["ignore", engineOut, engineOut], windowsHide: true,
+  }));
+
+  const webOut = log("web.log");
+  children.push(spawn(process.execPath, [res("web", "server.js")], {
+    cwd: res("web"),
+    env: { ...env, ELECTRON_RUN_AS_NODE: "1", PORT: String(WEB_PORT), HOSTNAME: "127.0.0.1",
+      NODE_ENV: "production", HARKLITE_DATA_DIR: dataDir, HARKLITE_ENGINE_URL: `http://127.0.0.1:${ENGINE_PORT}` },
+    stdio: ["ignore", webOut, webOut], windowsHide: true,
+  }));
+}
+
+function waitFor(url, ms) {
+  const end = Date.now() + ms;
+  return new Promise((resolve) => {
+    const tryOnce = () => {
+      http.get(url, (r) => { r.resume(); if (r.statusCode && r.statusCode < 500) resolve(true); else retry(); })
+        .on("error", retry);
+    };
+    const retry = () => (Date.now() > end ? resolve(false) : setTimeout(tryOnce, 500));
+    tryOnce();
+  });
+}
+
+function killAll() {
+  for (const c of children) {
+    try { if (process.platform === "win32") spawn("taskkill", ["/pid", String(c.pid), "/T", "/F"], { windowsHide: true }); else c.kill(); } catch {}
+  }
+}
+
+app.whenReady().then(async () => {
+  win = new BrowserWindow({ width: 1280, height: 820, title: "HarkLite", icon: path.join(__dirname, "icon.ico"), autoHideMenuBar: true,
+    webPreferences: { contextIsolation: true } });
+  win.loadFile(path.join(__dirname, "loading.html"));
+  win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: "deny" }; });
+  // Mic permission allow (local app)
+  win.webContents.session.setPermissionRequestHandler((_wc, perm, cb) => cb(["media", "display-capture"].includes(perm)));
+
+  startChildren();
+  const ok = await waitFor(`http://127.0.0.1:${WEB_PORT}/api/health`, 90000);
+  if (!ok) {
+    dialog.showErrorBox("HarkLite", "App start nahi ho saka. Logs: " + path.join(app.getPath("userData"), "logs"));
+  }
+  win.loadURL(`http://127.0.0.1:${WEB_PORT}/`);
+  win.on("closed", () => { win = null; });
+});
+
+app.on("window-all-closed", () => { killAll(); app.quit(); });
+app.on("before-quit", killAll);
