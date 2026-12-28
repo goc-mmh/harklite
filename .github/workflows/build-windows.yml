@@ -89,17 +89,20 @@ jobs:
           npm install
           npm run dist
 
-      - name: Check packaged app starts
+      - name: Install with setup.exe and check it starts
         shell: pwsh
-        working-directory: desktop/dist/win-unpacked
+        working-directory: desktop/dist
         run: |
-          Get-ChildItem resources -Force | Select-Object Name
-          Get-ChildItem resources/web -Force | Select-Object Name
-          $p = Start-Process -PassThru ./HarkLite.exe
+          $setup = Get-ChildItem -Filter "*Setup*.exe" | Select-Object -First 1
+          Start-Process -Wait -FilePath $setup.FullName -ArgumentList "/S"
+          $app = Join-Path $env:LOCALAPPDATA "Programs\HarkLite\HarkLite.exe"
+          if(-not (Test-Path $app)){ Get-ChildItem (Join-Path $env:LOCALAPPDATA "Programs") -Recurse -Depth 1 | Select-Object FullName; throw "installed app not found" }
+          Get-ChildItem (Join-Path $env:LOCALAPPDATA "Programs\HarkLite\resources\web") -Force | Select-Object Name
+          $p = Start-Process -PassThru $app
           $ok=$false; for($i=0;$i -lt 90;$i++){ Start-Sleep 1; try { Invoke-WebRequest http://127.0.0.1:31780/api/health -UseBasicParsing | Out-Null; $ok=$true; break } catch {} }
           Get-ChildItem "$env:APPDATA\HarkLite\logs" -ErrorAction SilentlyContinue | ForEach-Object { "== $($_.Name)"; Get-Content $_.FullName -Tail 40 }
           Get-Process HarkLite,harklite-node,harklite-engine -ErrorAction SilentlyContinue | Stop-Process -Force
-          if(-not $ok){ throw "packaged app did not start" }
+          if(-not $ok){ throw "installed app did not start" }
 
       - uses: actions/upload-artifact@v4
         with:
