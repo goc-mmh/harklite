@@ -19,7 +19,7 @@ const res = (...p) => path.join(process.resourcesPath, ...p);
 function log(name) {
   const dir = path.join(app.getPath("userData"), "logs");
   fs.mkdirSync(dir, { recursive: true });
-  return fs.openSync(path.join(dir, name), "a");
+  return fs.openSync(path.join(dir, name), "w"); // har start par naya log
 }
 
 function watch(name, child) {
@@ -30,7 +30,16 @@ function watch(name, child) {
   return child;
 }
 
+function killLeftovers() {
+  // Pichhle (crash hue) run ke process port pakde rehte the
+  if (process.platform !== "win32") return;
+  for (const im of ["harklite-engine.exe", "harklite-node.exe"]) {
+    try { require("child_process").execFileSync("taskkill", ["/F", "/T", "/IM", im], { stdio: "ignore", windowsHide: true }); } catch {}
+  }
+}
+
 function startChildren() {
+  killLeftovers();
   const dataDir = path.join(app.getPath("userData"), "data");
   fs.mkdirSync(dataDir, { recursive: true });
   const ffmpegDir = res("ffmpeg");
@@ -45,7 +54,7 @@ function startChildren() {
 
   const webOut = log("web.log");
   // Asli Node.js (node:sqlite ke saath) bundle hai; na mile to Electron ka Node.
-  const nodeExe = fs.existsSync(res("node", "node.exe")) ? res("node", "node.exe") : process.execPath;
+  const nodeExe = fs.existsSync(res("node", "harklite-node.exe")) ? res("node", "harklite-node.exe") : process.execPath;
   children.push(watch("web", spawn(nodeExe, [res("web", "server.js")], {
     cwd: res("web"),
     env: { ...env, ELECTRON_RUN_AS_NODE: "1", PORT: String(WEB_PORT), HOSTNAME: "127.0.0.1",
@@ -84,7 +93,11 @@ app.whenReady().then(async () => {
   const ok = await waitFor(`http://127.0.0.1:${WEB_PORT}/api/health`, 90000);
   if (!ok) {
     const dir = path.join(app.getPath("userData"), "logs");
-    const tail = (f) => { try { return fs.readFileSync(path.join(dir, f), "utf8").split(/\r?\n/).slice(-8).join("\n"); } catch { return "(no log)"; } };
+    const tail = (f) => { try {
+      const lines = fs.readFileSync(path.join(dir, f), "utf8").split(/\r?\n/);
+      const i = lines.findIndex((l) => /Error|Cannot find|ERROR/.test(l));
+      return (i >= 0 ? lines.slice(i, i + 6) : lines.slice(-6)).join("\n");
+    } catch { return "(no log)"; } };
     dialog.showErrorBox("HarkLite", "App start nahi ho saka.\nLogs: " + dir + "\n\n--- web.log ---\n" + tail("web.log") + "\n\n--- engine.log ---\n" + tail("engine.log"));
   }
   win.loadURL(`http://127.0.0.1:${WEB_PORT}/`);

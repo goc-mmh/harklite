@@ -41,14 +41,14 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force desktop/resources/node | Out-Null
-          Copy-Item (Get-Command node).Source desktop/resources/node/node.exe
+          Copy-Item (Get-Command node).Source desktop/resources/node/harklite-node.exe
 
       - name: Check web server starts
         shell: pwsh
         working-directory: desktop/resources/web
         run: |
           $env:PORT="31799"; $env:HOSTNAME="127.0.0.1"; $env:HARKLITE_DATA_DIR="$env:RUNNER_TEMP\hd"
-          $p = Start-Process -PassThru -NoNewWindow ../node/node.exe server.js
+          $p = Start-Process -PassThru -NoNewWindow ../node/harklite-node.exe server.js
           $ok=$false; for($i=0;$i -lt 30;$i++){ Start-Sleep 1; try { Invoke-WebRequest http://127.0.0.1:31799/api/health -UseBasicParsing | Out-Null; $ok=$true; break } catch {} }
           Stop-Process -Id $p.Id -Force
           if(-not $ok){ throw "web server did not start" }
@@ -98,7 +98,7 @@ jobs:
           $p = Start-Process -PassThru ./HarkLite.exe
           $ok=$false; for($i=0;$i -lt 90;$i++){ Start-Sleep 1; try { Invoke-WebRequest http://127.0.0.1:31780/api/health -UseBasicParsing | Out-Null; $ok=$true; break } catch {} }
           Get-ChildItem "$env:APPDATA\HarkLite\logs" -ErrorAction SilentlyContinue | ForEach-Object { "== $($_.Name)"; Get-Content $_.FullName -Tail 40 }
-          Get-Process HarkLite,node,harklite-engine -ErrorAction SilentlyContinue | Stop-Process -Force
+          Get-Process HarkLite,harklite-node,harklite-engine -ErrorAction SilentlyContinue | Stop-Process -Force
           if(-not $ok){ throw "packaged app did not start" }
 
       - uses: actions/upload-artifact@v4
