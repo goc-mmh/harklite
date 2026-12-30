@@ -1,0 +1,50 @@
+name: Build Saathi AI (Windows)
+
+on:
+  push:
+    branches: [main]
+    paths: ['saathi/**', '.github/workflows/build-saathi.yml']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: saathi
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Self test (python)
+        run: python saathi.py --selftest
+      - name: Build exe
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --name SaathiAI --icon saathi.ico --add-data "saathi.ico;." `
+            --collect-all edge_tts --collect-all pyttsx3 --hidden-import pyttsx3.drivers.sapi5 `
+            --collect-submodules google.genai --collect-data certifi --collect-all sounddevice `
+            --hidden-import comtypes.stream saathi.py
+      - name: Self test (exe)
+        shell: pwsh
+        run: |
+          Remove-Item "$env:TEMP\saathi_selftest.txt" -ErrorAction SilentlyContinue
+          Start-Process -Wait -FilePath dist\SaathiAI.exe -ArgumentList "--selftest"
+          Get-Content "$env:TEMP\saathi_selftest.txt"
+          if(-not (Select-String -Path "$env:TEMP\saathi_selftest.txt" -Pattern "^OK")){ throw "exe selftest failed" }
+      - name: Start check (window opens and stays up)
+        shell: pwsh
+        run: |
+          $p = Start-Process -PassThru -FilePath dist\SaathiAI.exe
+          Start-Sleep 12
+          if($p.HasExited){ Get-Content "$env:APPDATA\SaathiAI\saathi.log" -ErrorAction SilentlyContinue; throw "app exited early" }
+          Stop-Process -Id $p.Id -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SaathiAI-Windows
+          path: saathi/dist/SaathiAI.exe
+          retention-days: 30

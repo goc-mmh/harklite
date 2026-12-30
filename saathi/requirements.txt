@@ -1,0 +1,16 @@
+google-genai
+sounddevice
+numpy
+edge-tts
+pyttsx3
+pyautogui
+pyperclip
+pygetwindow
+psutil
+pycaw
+comtypes
+screen-brightness-control
+send2trash
+python-docx
+pypdf
+pyinstaller

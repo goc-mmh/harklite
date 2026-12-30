@@ -3,6 +3,7 @@ name: Build Windows installer
 on:
   push:
     branches: [main]
+    paths-ignore: ['saathi/**', '.github/workflows/build-saathi.yml']
   workflow_dispatch:
 
 jobs:
