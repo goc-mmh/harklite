@@ -1,5 +1,9 @@
 """Saathi AI - Windows ke liye Hindi/English voice assistant (Gemini se chalta hai)."""
 import asyncio
+import random
+import socket
+import urllib.parse
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 import ctypes
 import io
 import json
@@ -18,7 +22,8 @@ from tkinter import messagebox, scrolledtext, simpledialog
 import tools
 
 APP_NAME = "Saathi AI"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
+PORT = 8765
 CFG_FILE = os.path.join(tools.APP_DIR, "config.json")
 LOG_FILE = os.path.join(tools.APP_DIR, "saathi.log")
 DEFAULT_CFG = {"api_key": "", "model": "gemini-2.5-flash", "voice": "hi-IN-SwaraNeural", "speak": True, "user_name": ""}
@@ -153,6 +158,7 @@ class Brain:
         self.cfg = cfg
         self.chat = None
         self.client = None
+        self.lock = threading.Lock()
 
     def reset(self):
         from google import genai
@@ -178,6 +184,10 @@ class Brain:
         return r.text or ""
 
     def ask(self, text=None, audio=None):
+        with self.lock:
+            return self._ask(text, audio)
+
+    def _ask(self, text=None, audio=None):
         from google.genai import types
         if self.chat is None:
             self.reset()
@@ -215,7 +225,11 @@ class App:
         tools.HOOKS["confirm"] = self.confirm
         tools.HOOKS["notify"] = self.notify
         tools.HOOKS["vision"] = lambda img, q: self.brain.vision(img, q)
+        if not self.cfg.get("pair_code"):
+            self.cfg["pair_code"] = f"{random.randint(0, 999999):06d}"
+            save_cfg(self.cfg)
         self._build()
+        self.start_server()
         self.root.bind("<F2>", lambda e: self.toggle_mic())
         self.root.after(300, self.first_run)
 
@@ -227,6 +241,8 @@ class App:
         self.status = tk.Label(top, text="Taiyaar", bg=BG, fg=MUTED, font=("Segoe UI", 10))
         self.status.pack(side="left", padx=12)
         tk.Button(top, text="Settings", command=self.settings, bg=PANEL, fg=FG, relief="flat",
+                  activebackground=ACC, padx=10).pack(side="right")
+        tk.Button(top, text="📱 Phone jodein", command=self.show_pairing, bg=PANEL, fg=FG, relief="flat",
                   activebackground=ACC, padx=10).pack(side="right")
         tk.Button(top, text="Naya chat", command=self.new_chat, bg=PANEL, fg=FG, relief="flat",
                   activebackground=ACC, padx=10).pack(side="right", padx=6)
@@ -260,6 +276,73 @@ class App:
 
     def set_status(self, s):
         self.root.after(0, lambda: self.status.configure(text=s))
+
+    # ---------- phone se command (Wi-Fi)
+    @staticmethod
+    def lan_ip():
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.connect(("8.8.8.8", 80))
+            ip = s.getsockname()[0]
+            s.close()
+            return ip
+        except Exception:
+            return "127.0.0.1"
+
+    def show_pairing(self):
+        messagebox.showinfo(APP_NAME, "Phone ke Saathi app mein Settings kholkar yeh bharein:\n\n"
+                            f"PC address:  {self.lan_ip()}:{PORT}\nPC code:  {self.cfg['pair_code']}\n\n"
+                            "Phone aur PC ek hi Wi-Fi par hone chahiye. Windows Firewall poochhe to 'Allow' dabayein.",
+                            parent=self.root)
+
+    def start_server(self):
+        app = self
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _send(self, code, obj):
+                b = json.dumps(obj, ensure_ascii=False).encode("utf8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+
+            def do_GET(self):
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                if q.get("token", [""])[0] != app.cfg["pair_code"]:
+                    return self._send(403, {"ok": False, "error": "PC code galat hai"})
+                self._send(200, {"ok": True, "pc": socket.gethostname(), "version": VERSION})
+
+            def do_POST(self):
+                try:
+                    n = int(self.headers.get("Content-Length", 0))
+                    d = json.loads(self.rfile.read(n).decode("utf8") or "{}")
+                except Exception:
+                    return self._send(400, {"ok": False, "error": "bad request"})
+                if str(d.get("token", "")) != app.cfg["pair_code"]:
+                    return self._send(403, {"ok": False, "error": "PC code galat hai"})
+                text = str(d.get("text", "")).strip()
+                if not text:
+                    return self._send(400, {"ok": False, "error": "khaali command"})
+                if not app.cfg.get("api_key"):
+                    return self._send(200, {"ok": False, "reply": "PC par Gemini API key set nahi hai."})
+                app.root.after(0, lambda: app.write("📱 Phone", text, "me"))
+                try:
+                    reply = app.brain.ask(text=text)
+                except Exception as e:
+                    log(traceback.format_exc())
+                    reply = f"PC par gadbad: {e}"
+                app.root.after(0, lambda: app.write("Saathi (PC)", reply, "ai"))
+                self._send(200, {"ok": True, "reply": reply})
+
+        try:
+            srv = ThreadingHTTPServer(("0.0.0.0", PORT), H)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+        except Exception as e:
+            log(f"server start failed: {e}")
 
     # ---------- hooks from tools (worker thread)
     def confirm(self, msg):

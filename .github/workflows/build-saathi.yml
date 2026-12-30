@@ -41,6 +41,7 @@ jobs:
         run: |
           $p = Start-Process -PassThru -FilePath dist\SaathiAI.exe
           Start-Sleep 12
+          try { Invoke-WebRequest "http://127.0.0.1:8765/ping?token=wrong" -UseBasicParsing | Out-Null; throw "server accepted wrong code" } catch { if($_.Exception.Response.StatusCode.value__ -ne 403){ throw "phone server not running: $_" } else { "phone server OK (403 for wrong code)" } }
           if($p.HasExited){ Get-Content "$env:APPDATA\SaathiAI\saathi.log" -ErrorAction SilentlyContinue; throw "app exited early" }
           Stop-Process -Id $p.Id -Force
       - uses: actions/upload-artifact@v4
