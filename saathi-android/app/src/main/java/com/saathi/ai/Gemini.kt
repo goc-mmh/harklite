@@ -8,9 +8,10 @@ import java.net.URL
 /** Gemini REST se baat: function calling ka loop khud chalata hai. */
 class Gemini(
     private val key: String,
-    private val model: String,
+    private var model: String,
     private val systemPrompt: () -> String,
     private val tools: Tools,
+    private val onModelChange: (String) -> Unit = {},
 ) {
     private val history = JSONArray()
 
@@ -32,6 +33,13 @@ class Gemini(
         val txt = (if (code < 400) c.inputStream else c.errorStream).bufferedReader(Charsets.UTF_8).readText()
         if (code >= 400) {
             val msg = try { JSONObject(txt).getJSONObject("error").getString("message") } catch (e: Exception) { txt.take(300) }
+            // purana model band: Google jo naya model bataye, use karke dobara
+            val m = Regex("use (?:models/)?(gemini-[\\w.-]+)").find(msg)
+            if (code == 404 && m != null && m.groupValues[1] != model) {
+                model = m.groupValues[1]
+                onModelChange(model)
+                return post(body)
+            }
             throw Exception("Gemini error $code: $msg")
         }
         return JSONObject(txt)

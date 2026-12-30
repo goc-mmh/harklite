@@ -211,7 +211,12 @@ ${tools.memoryText().ifBlank { "(nothing yet)" }}
     private fun brain(): Gemini? {
         val key = prefs.getString("api_key", "")!!.trim()
         if (key.isEmpty()) return null
-        if (gemini == null) gemini = Gemini(key, prefs.getString("model", "gemini-2.5-flash")!!.trim(), ::systemPrompt, tools)
+        var model = prefs.getString("model", "gemini-3.5-flash-lite")!!.trim()
+        if (model.isEmpty() || model == "gemini-2.5-flash") { model = "gemini-3.5-flash-lite"; prefs.edit().putString("model", model).apply() }
+        if (gemini == null) gemini = Gemini(key, model, ::systemPrompt, tools) { newModel ->
+            prefs.edit().putString("model", newModel).apply()
+            write(null, "Model badal kar $newModel kar diya.", MUTED)
+        }
         return gemini
     }
 
@@ -252,7 +257,7 @@ ${tools.memoryText().ifBlank { "(nothing yet)" }}
         }
         val key = field("Gemini API key (free: aistudio.google.com → Get API key)", "api_key", secret = true)
         val name = field("Aapka naam", "user_name")
-        val model = field("Gemini model", "model", "gemini-2.5-flash")
+        val model = field("Gemini model", "model", "gemini-3.5-flash-lite")
         val pc = field("PC address (PC app → Phone jodein), jaise 192.168.1.5:8765", "pc_addr")
         val code = field("PC code (6 ank)", "pc_code").apply { inputType = InputType.TYPE_CLASS_NUMBER }
         val speakBox = CheckBox(this).apply { text = "Jawab bolkar sunao"; isChecked = prefs.getBoolean("speak", true) }
@@ -264,7 +269,7 @@ ${tools.memoryText().ifBlank { "(nothing yet)" }}
                 prefs.edit()
                     .putString("api_key", key.text.toString().trim())
                     .putString("user_name", name.text.toString().trim())
-                    .putString("model", model.text.toString().trim().ifEmpty { "gemini-2.5-flash" })
+                    .putString("model", model.text.toString().trim().ifEmpty { "gemini-3.5-flash-lite" })
                     .putString("pc_addr", pc.text.toString().trim())
                     .putString("pc_code", code.text.toString().trim())
                     .putBoolean("speak", speakBox.isChecked)

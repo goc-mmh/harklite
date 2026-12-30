@@ -22,11 +22,11 @@ from tkinter import messagebox, scrolledtext, simpledialog
 import tools
 
 APP_NAME = "Saathi AI"
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 PORT = 8765
 CFG_FILE = os.path.join(tools.APP_DIR, "config.json")
 LOG_FILE = os.path.join(tools.APP_DIR, "saathi.log")
-DEFAULT_CFG = {"api_key": "", "model": "gemini-2.5-flash", "voice": "hi-IN-SwaraNeural", "speak": True, "user_name": ""}
+DEFAULT_CFG = {"api_key": "", "model": "gemini-3.5-flash-lite", "voice": "hi-IN-SwaraNeural", "speak": True, "user_name": ""}
 
 SYSTEM_PROMPT = """You are Saathi, a friendly voice assistant that controls the user's Windows PC.
 - Reply in the user's language: Hindi, English or Hinglish (Hindi in Devanagari or Roman as they used).
@@ -185,7 +185,17 @@ class Brain:
 
     def ask(self, text=None, audio=None):
         with self.lock:
-            return self._ask(text, audio)
+            try:
+                return self._ask(text, audio)
+            except Exception as e:
+                # Purana model band ho gaya ho to Google jo naya model bataye, wahi le lo
+                m = re.search(r"use (?:models/)?(gemini-[\w.-]+)", str(e))
+                if "NOT_FOUND" in str(e) and m and m.group(1) != self.cfg["model"]:
+                    self.cfg["model"] = m.group(1)
+                    save_cfg(self.cfg)
+                    self.chat = None
+                    return self._ask(text, audio)
+                raise
 
     def _ask(self, text=None, audio=None):
         from google.genai import types
