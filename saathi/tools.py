@@ -155,10 +155,10 @@ def open_app(name: str) -> dict:
 
 @safe
 def close_app(name: str) -> dict:
-    """Close (kill) a running application by its process name, e.g. 'chrome', 'notepad', 'winword'."""
+    """Close a running application gracefully by its process name, e.g. 'chrome', 'notepad', 'winword' (the app may ask to save)."""
     exe = APP_ALIASES.get(name.lower(), name.lower())
     exe = exe if exe.endswith(".exe") else exe + ".exe"
-    out = subprocess.run(["taskkill", "/IM", exe, "/F"], capture_output=True, text=True,
+    out = subprocess.run(["taskkill", "/IM", exe], capture_output=True, text=True,
                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return {"ok": out.returncode == 0, "detail": (out.stdout or out.stderr).strip()}
 
@@ -697,7 +697,9 @@ def create_folder(path: str) -> dict:
 
 @safe
 def move_or_rename(source: str, destination: str) -> dict:
-    """Move or rename a file/folder."""
+    """Move or rename a file/folder (asks the user first)."""
+    if not HOOKS["confirm"](f"Yeh file/folder move ya rename karna hai?\n{_path(source)}\n→ {_path(destination)}"):
+        return {"ok": False, "error": "cancelled"}
     d = shutil.move(_path(source), _path(destination))
     return {"ok": True, "path": d}
 
@@ -872,8 +874,8 @@ def set_reminder(message: str, minutes_from_now: float = 0, at_time: str = "") -
     tm = threading.Timer(max(1, secs), lambda: HOOKS["notify"]("Reminder", message))
     tm.daemon = True
     tm.start()
-    _TIMERS.append(tm)
     when = (datetime.datetime.now() + datetime.timedelta(seconds=secs)).strftime("%I:%M %p")
+    _TIMERS.append((tm, message, time.time() + secs))
     return {"ok": True, "will_ring_at": when, "note": "Saathi app khula rehna chahiye."}
 
 
@@ -883,14 +885,14 @@ def set_timer(minutes: float, label: str = "Timer") -> dict:
     tm = threading.Timer(max(1, minutes * 60), lambda: HOOKS["notify"](label, f"{label} poora hua ({minutes} min)"))
     tm.daemon = True
     tm.start()
-    _TIMERS.append(tm)
+    _TIMERS.append((tm, label, time.time() + minutes * 60))
     return {"ok": True}
 
 
 @safe
 def cancel_all_timers() -> dict:
     """Cancel all reminders and timers."""
-    for t in _TIMERS:
+    for t, _, _ in _TIMERS:
         t.cancel()
     n = len(_TIMERS)
     _TIMERS.clear()
@@ -947,20 +949,549 @@ def print_file(path: str) -> dict:
     return {"ok": True}
 
 
+# ======================================================= v0.3.0: naye tools
+# ---------------------------------------------------------------- windows+
+@safe
+def restore_window(title: str) -> dict:
+    """Restore a minimized or maximized window to its normal size."""
+    _win(title).restore()
+    return {"ok": True}
+
+
+@safe
+def snap_window(title: str, side: str = "left") -> dict:
+    """Snap a window to the 'left' or 'right' half of the screen ('up' = maximize, 'down' = restore)."""
+    w = _win(title)
+    if w.isMinimized:
+        w.restore()
+    try:
+        w.activate()
+    except Exception:
+        pass
+    time.sleep(0.3)
+    side = side.lower().strip()
+    _gui().hotkey("win", side if side in ("left", "right", "up", "down") else "left")
+    return {"ok": True}
+
+
+@safe
+def switch_window() -> dict:
+    """Switch to the previously used window (like Alt+Tab)."""
+    _gui().hotkey("alt", "tab")
+    return {"ok": True}
+
+
+@safe
+def always_on_top(title: str, on: bool = True) -> dict:
+    """Keep a window always on top of other windows (on=true) or release it (on=false)."""
+    import ctypes
+    w = _win(title)
+    f = ctypes.windll.user32.SetWindowPos
+    f.argtypes = [ctypes.c_void_p, ctypes.c_ssize_t, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+    f(w._hWnd, -1 if on else -2, 0, 0, 0, 0, 0x0001 | 0x0002)
+    return {"ok": True, "window": w.title}
+
+
+@safe
+def move_mouse(x: int, y: int) -> dict:
+    """Move the mouse pointer to screen coordinates x,y (without clicking)."""
+    _gui().moveTo(x, y, duration=0.2)
+    return {"ok": True}
+
+
+@safe
+def get_selected_text() -> dict:
+    """Copy and return the text the user has selected (highlighted) in the active window."""
+    import pyperclip
+    old = ""
+    try:
+        old = pyperclip.paste()
+    except Exception:
+        pass
+    pyperclip.copy("")
+    _gui().hotkey("ctrl", "c")
+    time.sleep(0.35)
+    t = pyperclip.paste()
+    try:
+        pyperclip.copy(old)
+    except Exception:
+        pass
+    return {"ok": bool(t), "text": t[:6000]} if t else {"ok": False, "error": "Kuch select nahi tha"}
+
+
+# ------------------------------------------------------------ files & docs+
+_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
+         ".gif": "image/gif", ".bmp": "image/bmp", ".heic": "image/heic", ".pdf": "application/pdf"}
+
+
+@safe
+def describe_image(path: str, question: str = "Describe this image in detail.") -> dict:
+    """Look at an image or scanned PDF file on the PC and answer a question about it (read text, describe a photo, check a document)."""
+    if not HOOKS["vision"]:
+        return {"ok": False, "error": "vision not ready"}
+    p = _path(path)
+    with open(p, "rb") as f:
+        data = f.read()
+    return {"ok": True, "answer": HOOKS["vision"](data, question, _MIME.get(os.path.splitext(p)[1].lower(), "image/png"))}
+
+
+@safe
+def read_pdf(path: str, from_page: int = 1, to_page: int = 10) -> dict:
+    """Read the text of selected pages of a PDF (pages start at 1). Use for long PDFs."""
+    from pypdf import PdfReader
+    r = PdfReader(_path(path))
+    a, b = max(1, from_page), min(len(r.pages), max(from_page, to_page))
+    text = "\n".join(f"[page {i}]\n" + (r.pages[i - 1].extract_text() or "") for i in range(a, b + 1))
+    return {"ok": True, "total_pages": len(r.pages), "text": text[:12000]}
+
+
+@safe
+def download_file(url: str, folder: str = "Downloads") -> dict:
+    """Download a file from a web link into a folder (default Downloads)."""
+    if not re.match(r"^[a-z]+://", url):
+        url = "https://" + url
+    d = _path(folder)
+    os.makedirs(d, exist_ok=True)
+    name = os.path.basename(urllib.parse.urlparse(url).path) or "download"
+    name = re.sub(r'[<>:"/\\|?*]', "_", urllib.parse.unquote(name))[:120]
+    dest = os.path.join(d, name)
+    req = urllib.request.Request(url, headers=_UA)
+    with urllib.request.urlopen(req, timeout=60) as r, open(dest, "wb") as f:
+        shutil.copyfileobj(r, f)
+    return {"ok": True, "path": dest, "size_kb": os.path.getsize(dest) // 1024}
+
+
+@safe
+def recent_files(folder: str = "Downloads", count: int = 10) -> dict:
+    """List the most recently changed files in a folder, newest first."""
+    p = _path(folder)
+    files = [os.path.join(p, f) for f in os.listdir(p) if os.path.isfile(os.path.join(p, f))]
+    files.sort(key=os.path.getmtime, reverse=True)
+    return {"ok": True, "files": [f"{os.path.basename(f)} ({time.strftime('%d %b %H:%M', time.localtime(os.path.getmtime(f)))})"
+                                  for f in files[:max(1, count)]]}
+
+
+def _walk_files(root):
+    for dp, dns, fns in os.walk(root):
+        dns[:] = [d for d in dns if not d.startswith(".") and d not in ("node_modules", "AppData")]
+        for f in fns:
+            yield os.path.join(dp, f)
+
+
+@safe
+def folder_size(path: str) -> dict:
+    """Get the total size of a folder and how many files it has."""
+    total = n = 0
+    for f in _walk_files(_path(path)):
+        try:
+            total += os.path.getsize(f)
+            n += 1
+        except Exception:
+            pass
+    return {"ok": True, "size_mb": round(total / 2**20, 1), "files": n}
+
+
+@safe
+def find_large_files(folder: str = "Downloads", count: int = 10) -> dict:
+    """Find the biggest files inside a folder (to free up space)."""
+    sizes = []
+    for f in _walk_files(_path(folder)):
+        try:
+            sizes.append((os.path.getsize(f), f))
+        except Exception:
+            pass
+    sizes.sort(reverse=True)
+    return {"ok": True, "files": [f"{s // 2**20} MB  {f}" for s, f in sizes[:max(1, count)]]}
+
+
+@safe
+def create_excel(path: str, csv_text: str) -> dict:
+    """Create an Excel .xlsx file from CSV text (first line = column headings), e.g. a marks list, fee list or expense sheet."""
+    import csv
+    import io
+    import openpyxl
+    from openpyxl.styles import Font
+    p = _path(path if path.lower().endswith(".xlsx") else path + ".xlsx")
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    for row in csv.reader(io.StringIO(csv_text.strip())):
+        vals = []
+        for v in row:
+            v = v.strip()
+            try:
+                vals.append(int(v) if re.fullmatch(r"-?\d+", v) else float(v) if re.fullmatch(r"-?\d*\.\d+", v) else v)
+            except ValueError:
+                vals.append(v)
+        ws.append(vals)
+    for c in ws[1]:
+        c.font = Font(bold=True)
+    for col in ws.columns:
+        ws.column_dimensions[col[0].column_letter].width = min(50, max(len(str(c.value or "")) for c in col) + 2)
+    wb.save(p)
+    return {"ok": True, "path": p, "rows": ws.max_row}
+
+
+# ------------------------------------------------------------- processes
+@safe
+@needs_ok(lambda name: f"'{name}' ko zabardasti band (kill) karna hai? Bina save kiya kaam kho sakta hai.")
+def kill_process(name: str) -> dict:
+    """Force-stop a running program by its process name or PID (asks the user first)."""
+    import psutil
+    if name.strip().isdigit():
+        psutil.Process(int(name)).kill()
+        return {"ok": True}
+    exe = name.strip() if name.lower().endswith(".exe") else name.strip() + ".exe"
+    out = subprocess.run(["taskkill", "/IM", exe, "/F"], capture_output=True, text=True,
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return {"ok": out.returncode == 0, "detail": (out.stdout or out.stderr).strip()}
+
+
+@safe
+@needs_ok("Windows se Sign out karna hai? Saare khule kaam band ho jayenge.")
+def sign_out() -> dict:
+    """Sign out (log off) of Windows (asks the user first)."""
+    subprocess.run(["shutdown", "/l"])
+    return {"ok": True}
+
+
+# ------------------------------------------------------- network & device
+@safe
+def wifi_connect(name: str) -> dict:
+    """Connect to a saved Wi-Fi network by its name (SSID)."""
+    out = subprocess.run(["netsh", "wlan", "connect", f"name={name}"], capture_output=True, text=True,
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return {"ok": out.returncode == 0, "detail": (out.stdout or out.stderr).strip()}
+
+
+@safe
+def wifi_disconnect() -> dict:
+    """Disconnect the PC from the current Wi-Fi network."""
+    out = subprocess.run(["netsh", "wlan", "disconnect"], capture_output=True, text=True,
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return {"ok": out.returncode == 0, "detail": (out.stdout or out.stderr).strip()}
+
+
+@safe
+def bluetooth_devices() -> dict:
+    """List Bluetooth devices known to the PC and their status. (To switch Bluetooth on/off use quick_settings or open_settings('bluetooth').)"""
+    out = _ps("Get-PnpDevice -Class Bluetooth -ErrorAction SilentlyContinue | Where-Object FriendlyName | "
+              "ForEach-Object { $_.Status + ' | ' + $_.FriendlyName }")
+    return {"ok": True, "devices": [l.strip() for l in out.splitlines() if "|" in l][:40]}
+
+
+@safe
+def quick_settings() -> dict:
+    """Open the Windows quick settings panel (Wi-Fi, Bluetooth, airplane mode, night light, battery saver toggles)."""
+    _gui().hotkey("win", "a")
+    return {"ok": True}
+
+
+@safe
+def battery_status() -> dict:
+    """Get battery percent, charging state and time left."""
+    import psutil
+    b = psutil.sensors_battery()
+    if not b:
+        return {"ok": True, "battery": "Is PC mein battery nahi hai (desktop)"}
+    left = None if b.power_plugged or b.secsleft < 0 else f"{b.secsleft // 3600}h {b.secsleft % 3600 // 60}m"
+    return {"ok": True, "percent": b.percent, "charging": bool(b.power_plugged), "time_left": left}
+
+
+@safe
+def ip_info() -> dict:
+    """Get the PC's local IP, public IP and approximate internet location/provider."""
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("8.8.8.8", 80))
+        local = s.getsockname()[0]
+    finally:
+        s.close()
+    pub = json.loads(_get("https://ipinfo.io/json", timeout=8))
+    return {"ok": True, "local_ip": local, "public_ip": pub.get("ip"), "city": pub.get("city"),
+            "region": pub.get("region"), "provider": pub.get("org")}
+
+
+@safe
+def ping_host(host: str = "google.com") -> dict:
+    """Ping a website or IP to check the internet connection and delay."""
+    out = subprocess.run(["ping", "-n", "4", host], capture_output=True, text=True, timeout=30,
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+    return {"ok": "TTL=" in out.upper(), "summary": "\n".join(out.strip().splitlines()[-3:])}
+
+
+@safe
+def get_volume() -> dict:
+    """Get the current system volume percent and mute state."""
+    from pycaw.pycaw import AudioUtilities
+    vol = AudioUtilities.GetSpeakers().EndpointVolume
+    return {"ok": True, "volume": round(vol.GetMasterVolumeLevelScalar() * 100), "muted": bool(vol.GetMute())}
+
+
+@safe
+def set_dark_mode(on: bool = True) -> dict:
+    """Switch Windows apps and taskbar to dark mode (on=true) or light mode (on=false)."""
+    import winreg
+    k = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", 0,
+                       winreg.KEY_SET_VALUE)
+    for n in ("AppsUseLightTheme", "SystemUsesLightTheme"):
+        winreg.SetValueEx(k, n, 0, winreg.REG_DWORD, 0 if on else 1)
+    winreg.CloseKey(k)
+    return {"ok": True, "dark": on}
+
+
+@safe
+def screen_off() -> dict:
+    """Turn off the monitor/display to save power (moving the mouse turns it back on)."""
+    import ctypes
+    ctypes.windll.user32.PostMessageW(0xFFFF, 0x0112, 0xF170, 2)
+    return {"ok": True}
+
+
+@safe
+def set_wallpaper(path: str) -> dict:
+    """Set a picture file as the desktop wallpaper."""
+    import ctypes
+    p = _path(path)
+    if not os.path.isfile(p):
+        return {"ok": False, "error": "File nahi mili"}
+    ctypes.windll.user32.SystemParametersInfoW(20, 0, p, 3)
+    return {"ok": True}
+
+
+# ------------------------------------------------------- knowledge & fun
+_LANGS = {"hindi": "hi", "english": "en", "urdu": "ur", "bengali": "bn", "bangla": "bn", "tamil": "ta", "telugu": "te",
+          "marathi": "mr", "gujarati": "gu", "punjabi": "pa", "kannada": "kn", "malayalam": "ml", "odia": "or",
+          "nepali": "ne", "maithili": "mai", "bhojpuri": "bho", "sanskrit": "sa", "arabic": "ar", "french": "fr",
+          "spanish": "es", "german": "de", "japanese": "ja", "chinese": "zh-CN", "russian": "ru"}
+
+
+@safe
+def translate_text(text: str, to_language: str = "hi") -> dict:
+    """Translate text into another language (name or code: hindi/hi, english/en, urdu, bengali, maithili, bhojpuri, ...)."""
+    tl = _LANGS.get(to_language.lower().strip(), to_language.strip())
+    try:
+        data = json.loads(_get("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&dt=t&tl="
+                           + urllib.parse.quote(tl) + "&q=" + urllib.parse.quote(text[:4500])))
+    except Exception as e:  # noqa
+        return {"ok": False, "error": str(e), "hint": "Translate it yourself instead."}
+    out = "".join(s[0] for s in data[0] if s and s[0])
+    return {"ok": True, "translation": out, "from": data[2] if len(data) > 2 else "?"}
+
+
+@safe
+def define_word(word: str) -> dict:
+    """Dictionary: meaning, part of speech and example of an English word."""
+    data = json.loads(_get("https://api.dictionaryapi.dev/api/v2/entries/en/" + urllib.parse.quote(word.strip())))
+    out = []
+    for m in data[0].get("meanings", [])[:3]:
+        d = m["definitions"][0]
+        out.append({"type": m.get("partOfSpeech"), "meaning": d.get("definition"), "example": d.get("example")})
+    return {"ok": True, "word": data[0].get("word"), "phonetic": data[0].get("phonetic"), "meanings": out}
+
+
+@safe
+def tell_joke() -> dict:
+    """Get a random clean joke (you may retell it in Hindi)."""
+    j = json.loads(_get("https://v2.jokeapi.dev/joke/Any?safe-mode&type=single"))
+    return {"ok": True, "joke": j.get("joke")}
+
+
+@safe
+def random_quote() -> dict:
+    """Get a random motivational quote with its author."""
+    j = json.loads(_get("https://zenquotes.io/api/random"))[0]
+    return {"ok": True, "quote": j.get("q"), "author": j.get("a")}
+
+
+@safe
+def world_time(city: str) -> dict:
+    """Current local time and date in any city of the world (e.g. 'Dubai', 'New York', 'London')."""
+    from zoneinfo import ZoneInfo
+    g = json.loads(_get("https://geocoding-api.open-meteo.com/v1/search?count=1&name=" + urllib.parse.quote(city)))
+    if not g.get("results"):
+        return {"ok": False, "error": "City nahi mila"}
+    r = g["results"][0]
+    n = datetime.datetime.now(ZoneInfo(r["timezone"]))
+    return {"ok": True, "place": f"{r['name']}, {r.get('country', '')}", "time": n.strftime("%I:%M %p"),
+            "date": n.strftime("%A %d %B %Y"), "timezone": r["timezone"]}
+
+
+@safe
+def stock_price(symbol: str) -> dict:
+    """Live share/index price. NSE stocks end with .NS (RELIANCE.NS, TCS.NS, SBIN.NS); Nifty 50 = ^NSEI, Sensex = ^BSESN; also USD/INR = INR=X, gold = GC=F."""
+    data = json.loads(_get("https://query1.finance.yahoo.com/v8/finance/chart/" + urllib.parse.quote(symbol.strip().upper())))
+    m = data["chart"]["result"][0]["meta"]
+    p, prev = m.get("regularMarketPrice"), m.get("chartPreviousClose") or m.get("previousClose")
+    ch = round((p - prev) / prev * 100, 2) if p and prev else None
+    return {"ok": True, "symbol": m.get("symbol"), "price": p, "currency": m.get("currency"), "change_percent": ch,
+            "exchange": m.get("exchangeName")}
+
+
+_UNITS = {
+    "length": {"m": 1, "km": 1000, "cm": 0.01, "mm": 0.001, "mile": 1609.344, "yard": 0.9144, "ft": 0.3048,
+               "inch": 0.0254, "nmi": 1852},
+    "mass": {"kg": 1, "g": 0.001, "mg": 1e-6, "tonne": 1000, "quintal": 100, "lb": 0.45359237, "oz": 0.0283495},
+    "volume": {"l": 1, "ml": 0.001, "gallon": 3.785411784, "cup": 0.24, "m3": 1000},
+    "area": {"m2": 1, "km2": 1e6, "hectare": 1e4, "acre": 4046.8564224, "sqft": 0.09290304, "katha": 126.45, "bigha": 2529.0},
+    "speed": {"m/s": 1, "km/h": 1 / 3.6, "mph": 0.44704, "knot": 0.514444},
+    "data": {"b": 1, "kb": 1024, "mb": 1024 ** 2, "gb": 1024 ** 3, "tb": 1024 ** 4},
+    "time": {"s": 1, "min": 60, "h": 3600, "day": 86400, "week": 604800, "year": 31557600},
+}
+_UALIAS = {"meter": "m", "metre": "m", "meters": "m", "kilometer": "km", "kilometre": "km", "kms": "km",
+           "centimeter": "cm", "millimeter": "mm", "miles": "mile", "yards": "yard", "foot": "ft", "feet": "ft",
+           "inches": "inch", "in": "inch", "kilogram": "kg", "kilo": "kg", "kgs": "kg", "gram": "g", "grams": "g",
+           "ton": "tonne", "tons": "tonne", "pound": "lb", "pounds": "lb", "lbs": "lb", "ounce": "oz", "litre": "l",
+           "liter": "l", "litres": "l", "liters": "l", "millilitre": "ml", "milliliter": "ml", "gallons": "gallon",
+           "sq m": "m2", "square meter": "m2", "sq km": "km2", "acres": "acre", "square feet": "sqft", "sq ft": "sqft",
+           "kmph": "km/h", "kph": "km/h", "byte": "b", "bytes": "b", "second": "s", "seconds": "s", "sec": "s",
+           "minute": "min", "minutes": "min", "hour": "h", "hours": "h", "hr": "h", "days": "day", "weeks": "week",
+           "years": "year", "celsius": "c", "°c": "c", "fahrenheit": "f", "°f": "f", "kelvin": "k"}
+
+
+@safe
+def unit_convert(value: float, from_unit: str, to_unit: str) -> dict:
+    """Convert units: length (km, mile, ft, inch), weight (kg, g, lb, quintal), volume (l, ml, gallon), area (acre, hectare, sqft, bigha, katha), speed, data (MB, GB), time, temperature (c, f, k)."""
+    f = _UALIAS.get(from_unit.lower().strip(), from_unit.lower().strip())
+    t = _UALIAS.get(to_unit.lower().strip(), to_unit.lower().strip())
+    if f in "cfk" and t in "cfk" and len(f) == len(t) == 1:
+        c = value if f == "c" else (value - 32) * 5 / 9 if f == "f" else value - 273.15
+        out = c if t == "c" else c * 9 / 5 + 32 if t == "f" else c + 273.15
+        return {"ok": True, "result": round(out, 2)}
+    for kind, tab in _UNITS.items():
+        if f in tab and t in tab:
+            note = "bigha/katha size varies by region (Bihar values used)" if {"bigha", "katha"} & {f, t} else None
+            return {"ok": True, "result": round(value * tab[f] / tab[t], 6), "kind": kind, "note": note}
+    return {"ok": False, "error": f"'{from_unit}' se '{to_unit}' convert nahi kar sakta"}
+
+
+@safe
+def date_math(start_date: str = "", add_days: int = 0, end_date: str = "") -> dict:
+    """Date calculator. With end_date: days between start_date and end_date. With add_days: the date that many days after (or before, if negative) start_date. Dates as YYYY-MM-DD; empty start_date = today."""
+    p = lambda s: datetime.datetime.strptime(s.strip(), "%Y-%m-%d").date()
+    a = p(start_date) if start_date.strip() else datetime.date.today()
+    if end_date.strip():
+        return {"ok": True, "days": (p(end_date) - a).days}
+    d = a + datetime.timedelta(days=add_days)
+    return {"ok": True, "date": d.isoformat(), "day": d.strftime("%A")}
+
+
+@safe
+def random_pick(kind: str = "coin", maximum: int = 6) -> dict:
+    """Toss a coin ('coin'), roll a dice ('dice') or pick a random number from 1 to maximum ('number')."""
+    import random
+    k = kind.lower()
+    if k.startswith("coin"):
+        return {"ok": True, "result": random.choice(["Heads (Chit)", "Tails (Pat)"])}
+    return {"ok": True, "result": random.randint(1, 6 if k.startswith("dice") else max(1, maximum))}
+
+
+@safe
+def generate_password(length: int = 14) -> dict:
+    """Generate a strong random password (also copied to the clipboard)."""
+    import secrets
+    import string
+    import pyperclip
+    chars = string.ascii_letters + string.digits + "@#$%&*!?"
+    while True:
+        pw = "".join(secrets.choice(chars) for _ in range(max(8, min(64, length))))
+        if any(c.isdigit() for c in pw) and any(c.isupper() for c in pw) and any(c in "@#$%&*!?" for c in pw):
+            break
+    pyperclip.copy(pw)
+    return {"ok": True, "password": pw, "copied": True}
+
+
+_SW = {"start": None, "laps": []}
+
+
+@safe
+def stopwatch(action: str = "start") -> dict:
+    """Stopwatch: 'start', 'lap', 'stop' or 'status'."""
+    a = action.lower()
+    now = time.time()
+    if a == "start" or _SW["start"] is None:
+        _SW.update(start=now, laps=[])
+        return {"ok": True, "started": True}
+    el = round(now - _SW["start"], 1)
+    if a == "lap":
+        _SW["laps"].append(el)
+    if a == "stop":
+        _SW["start"] = None
+    return {"ok": True, "elapsed_seconds": el, "laps": _SW["laps"]}
+
+
+@safe
+def list_reminders() -> dict:
+    """List the reminders and timers that are still waiting to ring."""
+    now = time.time()
+    left = [(lbl, at) for t, lbl, at in _TIMERS if t.is_alive() and at > now]
+    return {"ok": True, "pending": [f"{lbl} — {time.strftime('%I:%M %p', time.localtime(at))}" for lbl, at in left]}
+
+
+# ------------------------------------------------------- music & messages
+@safe
+def spotify_play(query: str) -> dict:
+    """Search and open a song/artist/playlist in Spotify (app if installed, else web)."""
+    try:
+        os.startfile("spotify:search:" + urllib.parse.quote(query))
+    except Exception:
+        webbrowser.open("https://open.spotify.com/search/" + urllib.parse.quote(query))
+    return {"ok": True}
+
+
+@safe
+def play_local_music(query: str = "") -> dict:
+    """Play a song saved on the PC (Music/Downloads folders) whose file name matches the query; empty = a random song."""
+    import random
+    exts = (".mp3", ".m4a", ".wav", ".aac", ".flac", ".ogg", ".wma")
+    songs = [f for r in ("Music", "Downloads", "Desktop") if os.path.isdir(_path(r))
+             for f in _walk_files(_path(r)) if f.lower().endswith(exts)]
+    q = query.lower().strip()
+    hits = [f for f in songs if q in os.path.basename(f).lower()] if q else songs
+    if not hits:
+        return {"ok": False, "error": "Aisa koi gaana PC par nahi mila"}
+    pick = random.choice(hits) if not q else hits[0]
+    os.startfile(pick)
+    return {"ok": True, "playing": os.path.basename(pick)}
+
+
+@safe
+def whatsapp_web_message(phone: str, message: str) -> dict:
+    """Open WhatsApp Web in the browser with a chat to this number and the message typed in (user presses send)."""
+    num = re.sub(r"\D", "", phone)
+    if len(num) == 10:
+        num = "91" + num
+    webbrowser.open(f"https://web.whatsapp.com/send?phone={num}&text={urllib.parse.quote(message)}")
+    return {"ok": True}
+
+
+@safe
+def compose_email(to: str, subject: str = "", body: str = "") -> dict:
+    """Open a new email in the PC's default mail app (Outlook/Mail) via mailto, with fields filled (user presses send)."""
+    os.startfile("mailto:" + urllib.parse.quote(to) + "?subject=" + urllib.parse.quote(subject) +
+                 "&body=" + urllib.parse.quote(body))
+    return {"ok": True}
+
+
 ALL_TOOLS = [
-    open_app, close_app, list_running_apps, installed_apps,
+    open_app, close_app, list_running_apps, installed_apps, kill_process,
     open_website, google_search, web_search_results, read_webpage, youtube_search, youtube_play, open_maps,
-    wikipedia_summary, news_headlines, weather, send_email, whatsapp_message,
-    type_text, press_keys, mouse_click, scroll, click_on_text,
-    focus_window, minimize_window, maximize_window, close_window,
-    describe_screen, take_screenshot, screen_size,
-    system_info, top_processes, network_info, wifi_networks, current_datetime, open_settings,
-    lock_pc, sleep_pc, shutdown_pc, restart_pc, cancel_shutdown, empty_recycle_bin, clean_temp_files,
-    media_control, set_volume, change_volume, mute_volume, set_brightness,
-    list_folder, search_files, open_path, read_text_file, write_text_file, create_folder,
-    move_or_rename, copy_file, delete_path, organize_folder, zip_folder, unzip_file, print_file,
+    wikipedia_summary, news_headlines, weather, send_email, compose_email, whatsapp_message, whatsapp_web_message,
+    type_text, press_keys, mouse_click, move_mouse, scroll, click_on_text, get_selected_text,
+    focus_window, minimize_window, maximize_window, restore_window, snap_window, switch_window, always_on_top, close_window,
+    describe_screen, describe_image, take_screenshot, screen_size,
+    system_info, battery_status, top_processes, network_info, wifi_networks, wifi_connect, wifi_disconnect,
+    bluetooth_devices, quick_settings, ip_info, ping_host, current_datetime, world_time, open_settings,
+    lock_pc, screen_off, sleep_pc, shutdown_pc, restart_pc, sign_out, cancel_shutdown, empty_recycle_bin, clean_temp_files,
+    media_control, set_volume, get_volume, change_volume, mute_volume, set_brightness, set_dark_mode, set_wallpaper,
+    spotify_play, play_local_music,
+    list_folder, search_files, recent_files, folder_size, find_large_files, open_path, read_text_file, read_pdf,
+    write_text_file, create_excel, create_folder, move_or_rename, copy_file, delete_path, organize_folder,
+    zip_folder, unzip_file, download_file, print_file,
     get_clipboard, set_clipboard,
     remember, recall, forget, add_note, list_notes, complete_note, delete_note,
-    set_reminder, set_timer, cancel_all_timers,
-    calculate, currency_convert, run_powershell,
+    set_reminder, set_timer, list_reminders, cancel_all_timers, stopwatch,
+    calculate, currency_convert, unit_convert, date_math, translate_text, define_word, stock_price,
+    tell_joke, random_quote, random_pick, generate_password, run_powershell,
 ]

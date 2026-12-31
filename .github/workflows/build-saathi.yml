@@ -28,7 +28,8 @@ jobs:
           pyinstaller --noconfirm --onefile --windowed --name SaathiAI --icon saathi.ico --add-data "saathi.ico;." `
             --collect-all edge_tts --collect-all pyttsx3 --hidden-import pyttsx3.drivers.sapi5 `
             --collect-submodules google.genai --collect-data certifi --collect-all sounddevice `
-            --hidden-import comtypes.stream saathi.py
+            --hidden-import comtypes.stream --collect-all customtkinter --collect-data tzdata `
+            --hidden-import openpyxl --hidden-import zoneinfo saathi.py
       - name: Self test (exe)
         shell: pwsh
         run: |
